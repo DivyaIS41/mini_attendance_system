@@ -1,6 +1,6 @@
 from flask import Flask, render_template, send_file, flash, redirect, url_for, jsonify, request, session
 import csv, os, pandas as pd
-from collections import Counter
+from collections import defaultdict
 
 app = Flask(__name__)
 app.secret_key = "teacher_secret"
@@ -34,11 +34,12 @@ def load_attendance(filter_date=None):
                         "rollno": row.get("RollNo", ""),
                         "name": row.get("Name", ""),
                         "ip": row.get("IP", ""),
-                        "subject": row.get("Subject", "")
+                        "subject": row.get("Subject", "").lower()
                     }
                     if not filter_date or record["date"] == filter_date:
                         rows.append(record)
     return rows
+
 
 # ---------------- LOGIN ----------------
 @app.route('/login', methods=['GET','POST'])
@@ -60,12 +61,14 @@ def login():
         return redirect(url_for('login'))
     return render_template('login.html')
 
+
 # ---------------- LOGOUT ----------------
 @app.route('/logout')
 def logout():
     session.clear()
     flash("✅ Logged out successfully.")
     return redirect(url_for('login'))
+
 
 # ---------------- DASHBOARD ----------------
 @app.route('/')
@@ -75,35 +78,101 @@ def dashboard():
         return redirect(url_for('login'))
     return render_template('teacher.html')
 
-# ---------------- DATA ----------------
-@app.route('/data')
-def data():
+
+# ---------------- ATTENDANCE BY DATE (HOD + TEACHERS) ----------------
+@app.route('/attendance_by_date')
+def attendance_by_date():
     if not session.get('logged_in'):
         return jsonify({"error": "Unauthorized"}), 401
-    filter_date = request.args.get("date")
-    rows = load_attendance(filter_date)
-    return jsonify(rows)
 
-# ---------------- DOWNLOAD CSV ----------------
-@app.route('/download')
-def download():
+    subject = session.get("subject").lower()
+
+    if subject == "all":
+        subjects = ["dsa", "dcn", "dbms", "atc", "ism", "evs"]
+    else:
+        subjects = [subject]
+
+    # Data grouped by date and subject
+    date_subject_counts = defaultdict(lambda: defaultdict(int))
+    all_records = []
+
+    for sub in subjects:
+        file_name = f"attendance_{sub}.csv"
+        if not os.path.exists(file_name):
+            continue
+        with open(file_name, newline='') as f:
+            reader = csv.DictReader(f)
+            for row in reader:
+                date = row.get("Date", "")
+                if date:
+                    date_subject_counts[date][sub] += 1
+                    all_records.append(row)
+
+    if not date_subject_counts:
+        return jsonify({"error": "No attendance data found"}), 404
+
+    sorted_dates = sorted(date_subject_counts.keys())
+
+    # For HOD → multiple bars per date (subject-wise)
+    if subject == "all":
+        subject_list = ["dsa", "dcn", "dbms", "atc", "ism", "evs"]
+        chart_data = [
+            {
+                "date": d,
+                "subjects": {s: date_subject_counts[d].get(s, 0) for s in subject_list}
+            } for d in sorted_dates
+        ]
+        return jsonify({"role": "hod", "data": chart_data, "records": all_records})
+    else:
+        # For teacher → single count per date
+        date_counts = {d: sum(date_subject_counts[d].values()) for d in sorted_dates}
+        return jsonify({
+            "role": "teacher",
+            "dates": sorted_dates,
+            "counts": [date_counts[d] for d in sorted_dates],
+            "records": all_records
+        })
+
+
+# ---------------- DOWNLOAD SELECTED DATE ----------------
+@app.route('/download_selected/<selected_date>')
+def download_selected(selected_date):
     if not session.get('logged_in'):
         flash("⚠️ Please log in first")
         return redirect(url_for('login'))
 
-    subject_filter = session.get("subject")
-    if subject_filter == "all":
-        flash("ℹ️ HOD can use Excel report for all subjects.")
-        return redirect(url_for('dashboard'))
+    subject = session.get("subject").lower()
 
-    file_name = f"attendance_{subject_filter}.csv"
-    if os.path.exists(file_name):
-        return send_file(file_name, as_attachment=True)
+    if subject == "all":  # HOD download merged file
+        subjects = ["dsa", "dcn", "dbms", "atc", "ism", "evs"]
+        merged_data = []
+        for sub in subjects:
+            file_name = f"attendance_{sub}.csv"
+            if os.path.exists(file_name):
+                df = pd.read_csv(file_name)
+                df['Subject'] = sub
+                merged_data.append(df[df['Date'].astype(str) == str(selected_date)])
+        if not merged_data:
+            flash("⚠️ No data found for this date across all subjects.")
+            return redirect(url_for('dashboard'))
+        df_filtered = pd.concat(merged_data)
     else:
-        flash(f"⚠️ No attendance data found for {subject_filter.upper()}")
-        return redirect(url_for('dashboard'))
+        file_name = f"attendance_{subject}.csv"
+        if not os.path.exists(file_name):
+            flash(f"⚠️ No attendance file found for {subject.upper()}")
+            return redirect(url_for('dashboard'))
+        df = pd.read_csv(file_name)
+        df_filtered = df[df['Date'].astype(str) == str(selected_date)]
 
-# ---------------- DOWNLOAD EXCEL (HOD ONLY) ----------------
+    # Sort by Date, Subject, then RollNo
+    sort_columns = [col for col in ['Date', 'Subject', 'RollNo'] if col in df_filtered.columns]
+    df_filtered = df_filtered.sort_values(by=sort_columns)
+
+    temp_file = f"attendance_{subject}_{selected_date}.csv"
+    df_filtered.to_csv(temp_file, index=False)
+    return send_file(temp_file, as_attachment=True)
+
+
 @app.route('/download_excel')
 def download_excel():
     if not session.get('logged_in'):
@@ -114,16 +183,66 @@ def download_excel():
         flash("⚠️ Excel report is available only for HOD")
         return redirect(url_for('dashboard'))
 
-    filename = "attendance_report.xlsx"
-    with pd.ExcelWriter(filename, engine="openpyxl") as writer:
-        for sub in ["dsa", "dcn", "dbms", "atc", "ism", "evs"]:
-            file_name = f"attendance_{sub}.csv"
-            if os.path.exists(file_name):
-                df = pd.read_csv(file_name)
-                df.to_excel(writer, sheet_name=sub.upper(), index=False)
-            else:
-                pd.DataFrame(columns=['Date','Time','RollNo','Name','IP','Subject']).to_excel(writer, sheet_name=sub.upper(), index=False)
+    from openpyxl import load_workbook
+    from openpyxl.styles import PatternFill, Font, Alignment
 
+    filename = "attendance_report.xlsx"
+    subjects = ["dsa", "dcn", "dbms", "atc", "ism", "evs"]
+
+    with pd.ExcelWriter(filename, engine="openpyxl") as writer:
+        for sub in subjects:
+            file_name = f"attendance_{sub}.csv"
+            if not os.path.exists(file_name) or os.stat(file_name).st_size == 0:
+                pd.DataFrame(columns=['Date', 'Time', 'RollNo', 'Name', 'IP', 'Subject']).to_excel(writer, sheet_name=sub.upper(), index=False)
+                continue
+
+            try:
+                df = pd.read_csv(file_name)
+            except pd.errors.EmptyDataError:
+                df = pd.DataFrame(columns=['Date', 'Time', 'RollNo', 'Name', 'IP', 'Subject'])
+
+            if df.empty:
+                pd.DataFrame(columns=['Date', 'Time', 'RollNo', 'Name', 'IP', 'Subject']).to_excel(writer, sheet_name=sub.upper(), index=False)
+                continue
+
+            # Sort by date and roll number
+            df = df.sort_values(by=['Date', 'RollNo'])
+
+            # Build a formatted structure grouped by date
+            formatted_rows = []
+            for date, group in df.groupby('Date'):
+                formatted_rows.append({'Date': f"📅 Date: {date}", 'Time': '', 'RollNo': '', 'Name': '', 'IP': '', 'Subject': ''})
+                formatted_rows.extend(group.to_dict('records'))
+                formatted_rows.append({'Date': '', 'Time': '', 'RollNo': '', 'Name': '', 'IP': '', 'Subject': ''})
+
+            formatted_df = pd.DataFrame(formatted_rows)
+            formatted_df.to_excel(writer, sheet_name=sub.upper(), index=False)
+
+    # Add color formatting
+    wb = load_workbook(filename)
+    fill_blue = PatternFill(start_color="DDEBF7", end_color="DDEBF7", fill_type="solid")
+    bold_font = Font(bold=True)
+    center_align = Alignment(horizontal="center")
+
+    for ws in wb.worksheets:
+        ws.column_dimensions['A'].width = 18
+        ws.column_dimensions['B'].width = 12
+        ws.column_dimensions['C'].width = 14
+        ws.column_dimensions['D'].width = 24
+        ws.column_dimensions['E'].width = 16
+        ws.column_dimensions['F'].width = 12
+
+        for row in ws.iter_rows(min_row=2, max_row=ws.max_row):
+            cell_value = row[0].value
+            if cell_value and "📅 Date:" in str(cell_value):
+                for cell in row:
+                    cell.fill = fill_blue
+                    cell.font = bold_font
+                    cell.alignment = center_align
+
+    wb.save(filename)
+
+    flash("✅ HOD Excel report generated — datewise, color-coded, subjectwise!")
     return send_file(filename, as_attachment=True)
 
 # ---------------- RUN ----------------
