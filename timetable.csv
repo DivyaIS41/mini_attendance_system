@@ -6,7 +6,7 @@ Monday,11:45,12:45,dcn,LH216
 Tuesday,08:30,09:30,ism,LH216
 Tuesday,09:30,10:30,atc,LH216
 Tuesday,10:45,11:45,dsa,LH216
-Tuesday,20:00,21:00,dcn,LH216
+Tuesday,16:00,17:00,dcn,LH216
 Tuesday,21:00,23:30,atc,LH216
 Wednesday,08:30,09:30,atc,LH216
 Wednesday,09:30,10:30,dbms,LH216
@@ -16,7 +16,8 @@ Wednesday,13:30,14:30,evs,LH216
 Thursday,08:30,09:30,atc,LH216
 Thursday,09:30,10:30,dsa,LH216
 Thursday,10:45,11:45,dbms,LH216
-Thursday,11:45,12:45,dcn,LH216
+Thursday,22:30,23:30,dcn,LH216
+
 Friday,08:30,09:30,atc,LH216
 Friday,09:30,10:30,dsa,LH216
 Friday,10:45,11:45,dbms,LH216
@@ -26,3 +27,5 @@ Saturday,08:30,09:30,dbms,LH216
 Saturday,09:30,10:30,dcn,LH216
 Saturday,10:45,11:45,ism,LH216
 Saturday,11:45,12:45,atc,LH216
+Sunday,18:30,19:30,dbms,LH216
+Sunday,21:25,22:30,ism,LH216

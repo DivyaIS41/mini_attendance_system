@@ -3,73 +3,115 @@
 <head>
   <meta charset="utf-8">
   <title>🎓 Student Attendance</title>
+  <meta name="viewport" content="width=device-width,initial-scale=1">
   <link href="https://cdn.jsdelivr.net/npm/bootstrap@5.3.2/dist/css/bootstrap.min.css" rel="stylesheet">
   <link rel="stylesheet" href="{{ url_for('static', filename='style.css') }}">
-  <meta http-equiv="refresh" content="60">
+  <meta http-equiv="refresh" content="60"> <!-- refresh so current class updates -->
+  <style>
+    /* small page-specific tweaks (main styling in style.css) */
+    body {
+      background: linear-gradient(135deg, #dbe9ff 0%, #f9fcff 100%);
+      font-family: 'Segoe UI', Tahoma, Geneva, Verdana, sans-serif;
+      min-height: 100vh;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      padding: 24px;
+    }
+    .card-att {
+      border-radius: 16px;
+      box-shadow: 0 10px 30px rgba(16,24,40,0.06);
+      max-width: 480px;
+      width: 100%;
+      background: #ffffff;
+    }
+    h3 { color: #0d6efd; text-align:center; margin-bottom: 1rem; font-weight:700; }
+    .footer {
+      margin-top: 18px;
+      font-size: 0.90rem;
+      color: #4b5563;
+      text-align: center;
+    }
+    .footer .brand {
+      background: linear-gradient(90deg,#0d6efd,#6610f2);
+      -webkit-background-clip: text;
+      background-clip: text;
+      color: transparent;
+      font-weight:700;
+    }
+    .ip-box { font-size:0.92rem; }
+  </style>
 </head>
-
 <body>
-<div class="card shadow-lg p-4" style="width: 100%; max-width: 420px;">
-  <h3 class="mb-4">📌 Mark Attendance</h3>
 
-  <!-- Class Info -->
-  {% if info.current_class %}
-    <div class="alert alert-primary text-center shadow-sm mb-2">
-      🔵 <b>Current Class:</b> {{ info.current_class.Subject }}
-      ({{ info.current_class.Start }} - {{ info.current_class.End }})
-      <br>📍 Room {{ info.current_class.Room }}
-    </div>
-  {% endif %}
+  <div class="card card-att shadow-lg p-4">
+    <h3>📌 Mark Attendance</h3>
 
-  {% if info.next_class %}
-    <div class="alert alert-info text-center shadow-sm mb-3">
-      📘 <b>Next Class:</b> {{ info.next_class.Subject }}
-      ({{ info.next_class.Start }} - {{ info.next_class.End }})
-      <br>📍 Room {{ info.next_class.Room }}
+    <!-- IP display (shows device LAN IP / simulated DHCP) -->
+    <div class="alert alert-secondary text-center ip-box mb-3">
+      🌐 Your IP: <b>{{ ip }}</b>
+      <div class="small text-muted">Assigned automatically (DHCP)</div>
     </div>
-  {% elif not info.current_class %}
-    <div class="alert alert-success text-center shadow-sm mb-3">
-      ✅ No more classes scheduled for today!
-    </div>
-  {% endif %}
 
-  <!-- Flash Messages -->
-  {% with messages = get_flashed_messages() %}
-    {% if messages %}
-      <div class="alert alert-info text-center">
-        {% for msg in messages %}
-          <div>{{ msg }}</div>
-        {% endfor %}
+    <!-- Current / Next class -->
+    {% if info.current_class %}
+      <div class="alert alert-primary text-center mb-2">
+        🔵 <strong>Current:</strong> {{ info.current_class.Subject }}
+        <div class="small">({{ info.current_class.Start }} - {{ info.current_class.End }}) • Room {{ info.current_class.Room }}</div>
       </div>
     {% endif %}
-  {% endwith %}
 
-  <!-- Attendance Form -->
-  <form action="{{ url_for('submit') }}" method="post">
-    <div class="mb-3">
-      <label class="form-label">USN / Roll No</label>
-      <input type="text" name="roll" class="form-control" placeholder="e.g. 4SF23IS001" required>
-    </div>
+    {% if info.next_class %}
+      <div class="alert alert-info text-center mb-3">
+        📘 <strong>Next:</strong> {{ info.next_class.Subject }}
+        <div class="small">({{ info.next_class.Start }} - {{ info.next_class.End }}) • Room {{ info.next_class.Room }}</div>
+      </div>
+    {% elif not info.current_class %}
+      <div class="alert alert-success text-center mb-3">
+        ✅ No class scheduled at the moment.
+      </div>
+    {% endif %}
 
-    <div class="mb-3">
-      <label class="form-label">PIN</label>
-      <input type="password" name="pin" class="form-control" placeholder="Your secret PIN" required>
-    </div>
+    <!-- Flash messages -->
+    {% with messages = get_flashed_messages() %}
+      {% if messages %}
+        <div class="alert alert-info text-center mb-3">
+          {% for msg in messages %}
+            <div>{{ msg }}</div>
+          {% endfor %}
+        </div>
+      {% endif %}
+    {% endwith %}
 
-    <div class="mb-3">
-      <label class="form-label">Subject</label>
-      <select name="subject" class="form-select" required>
-        {% for sub in ['dsa','dcn','dbms','atc','ism','evs'] %}
-          <option value="{{ sub }}">{{ sub.upper() }}</option>
-        {% endfor %}
-      </select>
-    </div>
+    <!-- Attendance form -->
+    <form action="{{ url_for('submit') }}" method="post" autocomplete="off">
+      <div class="mb-3">
+        <label class="form-label">USN / Roll No</label>
+        <input type="text" name="roll" class="form-control" placeholder="e.g. 4SF23IS001" required>
+      </div>
 
-    <button type="submit" class="btn btn-primary w-100">✅ Mark Present</button>
-  </form>
-</div>
+      <div class="mb-3">
+        <label class="form-label">PIN</label>
+        <input type="password" name="pin" class="form-control" placeholder="Your PIN" required>
+      </div>
 
-<div class="footer"><span></span></div>
+      <div class="mb-3">
+        <label class="form-label">Subject</label>
+        <select name="subject" class="form-select" required>
+          {% for sub in ['dsa','dcn','dbms','atc','ism','evs'] %}
+            <option value="{{ sub }}">{{ sub.upper() }}</option>
+          {% endfor %}
+        </select>
+      </div>
+
+      <button type="submit" class="btn btn-primary w-100 fw-semibold">✅ Mark Present</button>
+    </form>
+  </div>
+
+  <div class="footer">
+    © 2025 <span class="brand">Developed by Team Linkers</span> — DCN Project
+  </div>
+
 <script src="https://cdn.jsdelivr.net/npm/bootstrap@5.3.2/dist/js/bootstrap.bundle.min.js"></script>
 </body>
 </html>

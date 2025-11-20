@@ -4,6 +4,14 @@ import csv, datetime, os, importlib
 app = Flask(__name__)
 app.secret_key = "student_secret"
 
+# ---------------- DEVICE LOCKS ----------------
+# Each IP maps to one RollNo (one student per device)
+device_student_map = {}  # {ip: rollno}
+# Track what subjects a device has marked for the day
+device_subject_log = {}  # {ip: {date: set(subjects)}}
+_last_reset_date = datetime.date.today()
+
+
 # ---------------- LOAD STUDENTS ----------------
 def load_students():
     students = {}
@@ -17,6 +25,7 @@ def load_students():
 
 # ---------------- CHECK DUPLICATE ATTENDANCE ----------------
 def has_attended_today(roll, subject):
+    """Check if this student already marked attendance today for this subject."""
     today = str(datetime.date.today())
     file_name = f"attendance_{subject.lower()}.csv"
     if not os.path.exists(file_name):
@@ -26,9 +35,9 @@ def has_attended_today(roll, subject):
         reader = csv.DictReader(f)
         for row in reader:
             if (
-                row['RollNo'].strip().lower() == roll.strip().lower()
-                and row['Date'].strip() == today
-                and row['Subject'].strip().lower() == subject.lower()
+                row.get('RollNo', '').strip().lower() == roll.strip().lower()
+                and row.get('Date', '').strip() == today
+                and row.get('Subject', '').strip().lower() == subject.lower()
             ):
                 return True
     return False
@@ -36,6 +45,7 @@ def has_attended_today(roll, subject):
 
 # ---------------- SAVE ATTENDANCE ----------------
 def save_attendance(roll, ip, subject):
+    """Save attendance to the subject CSV."""
     students = load_students()
     name = students.get(roll, {}).get("name", "Unknown")
     now = datetime.datetime.now()
@@ -65,23 +75,18 @@ def get_today_classes():
     current_time = now.time()
 
     todays_classes = []
-
     with open(timetable_file, newline='') as f:
         reader = csv.DictReader(f)
         for row in reader:
-            day = row["Day"].strip().lower()
-            if day != current_day:
+            if row.get("Day", "").strip().lower() != current_day:
                 continue
 
-            start = row["Start"].strip()
-            end = row["End"].strip()
-            subject = row["Subject"].strip().lower()
-            room = row.get("Room", "N/A").strip()
-
             try:
-                start_time = datetime.datetime.strptime(start, "%H:%M").time()
-                end_time = datetime.datetime.strptime(end, "%H:%M").time()
-            except ValueError:
+                start_time = datetime.datetime.strptime(row["Start"].strip(), "%H:%M").time()
+                end_time = datetime.datetime.strptime(row["End"].strip(), "%H:%M").time()
+                subject = row["Subject"].strip().lower()
+                room = row.get("Room", "N/A").strip()
+            except Exception:
                 continue
 
             todays_classes.append({
@@ -91,7 +96,6 @@ def get_today_classes():
                 "Room": room
             })
 
-    # Sort by start time
     todays_classes.sort(key=lambda x: x["Start"])
 
     current_class = None
@@ -99,16 +103,12 @@ def get_today_classes():
 
     for i, cls in enumerate(todays_classes):
         if cls["Start"] <= current_time <= cls["End"]:
-            cls["Ongoing"] = True
             current_class = cls
-            # Get next one if exists
             if i + 1 < len(todays_classes):
                 next_class = todays_classes[i + 1]
-                next_class["Ongoing"] = False
             break
         elif cls["Start"] > current_time:
             next_class = cls
-            next_class["Ongoing"] = False
             break
 
     return current_class, next_class
@@ -116,37 +116,33 @@ def get_today_classes():
 
 # ---------------- CHECK IF CLASS IS SCHEDULED ----------------
 def is_class_scheduled(subject):
+    """Verify class timing from timetable."""
     importlib.invalidate_caches()
     timetable_file = "timetable.csv"
     if not os.path.exists(timetable_file):
         return False, "⚠️ Timetable file not found!"
 
     now = datetime.datetime.now()
-    current_day = now.strftime("%A")
+    current_day = now.strftime("%A").lower()
     current_time = now.time()
 
     with open(timetable_file, newline='') as f:
         reader = csv.DictReader(f)
         for row in reader:
             try:
-                day = row["Day"].strip().lower()
-                start_str = row["Start"].strip()
-                end_str = row["End"].strip()
-                sub = row["Subject"].strip().lower()
-
-                if not day or not start_str or not end_str or not sub:
+                if row["Day"].strip().lower() != current_day:
                     continue
 
-                start_time = datetime.datetime.strptime(start_str, "%H:%M").time()
-                end_time = datetime.datetime.strptime(end_str, "%H:%M").time()
+                start_time = datetime.datetime.strptime(row["Start"].strip(), "%H:%M").time()
+                end_time = datetime.datetime.strptime(row["End"].strip(), "%H:%M").time()
+                sub = row["Subject"].strip().lower()
 
                 # 10-minute grace buffer
                 start_buffer = (datetime.datetime.combine(datetime.date.today(), start_time) - datetime.timedelta(minutes=10)).time()
                 end_buffer = (datetime.datetime.combine(datetime.date.today(), end_time) + datetime.timedelta(minutes=10)).time()
 
-                if day == current_day.lower() and sub == subject.lower():
-                    if start_buffer <= current_time <= end_buffer:
-                        return True, None
+                if sub == subject.lower() and start_buffer <= current_time <= end_buffer:
+                    return True, None
             except Exception:
                 continue
 
@@ -158,10 +154,7 @@ def is_class_scheduled(subject):
 def index():
     current_class, next_class = get_today_classes()
 
-    display_info = {
-        "current_class": None,
-        "next_class": None
-    }
+    display_info = {"current_class": None, "next_class": None}
 
     if current_class:
         display_info["current_class"] = {
@@ -184,13 +177,23 @@ def index():
 
 @app.route('/submit', methods=['POST'])
 def submit():
-    roll = request.form.get('roll').strip()
-    pin = request.form.get('pin').strip()
-    subject = request.form.get("subject").strip().lower()
+    global device_student_map, device_subject_log, _last_reset_date
+
+    # Auto-reset device logs daily
+    today = datetime.date.today()
+    if today != _last_reset_date:
+        device_student_map.clear()
+        device_subject_log.clear()
+        _last_reset_date = today
+
+    roll = request.form.get('roll', '').strip()
+    pin = request.form.get('pin', '').strip()
+    subject = request.form.get('subject', '').strip().lower()
     ip = request.remote_addr
 
     students = load_students()
 
+    # Validate student
     if roll not in students:
         flash("❌ Roll number not found.")
         return redirect(url_for('index'))
@@ -199,16 +202,37 @@ def submit():
         flash("❌ Incorrect PIN.")
         return redirect(url_for('index'))
 
+    # Lock device to first student used
+    if ip in device_student_map and device_student_map[ip] != roll:
+        flash("⚠️ This device is already linked to another student. Proxy not allowed.")
+        return redirect(url_for('index'))
+    else:
+        device_student_map[ip] = roll
+
+    # Check class schedule
     class_ok, message = is_class_scheduled(subject)
     if not class_ok:
         flash(message)
         return redirect(url_for('index'))
 
+    # Check if already attended this subject today (same device or roll)
     if has_attended_today(roll, subject):
-        flash("⚠️ You have already marked attendance today for this subject.")
+        flash("⚠️ You have already marked attendance for this subject today.")
         return redirect(url_for('index'))
 
+    # Check device subject log
+    if ip not in device_subject_log:
+        device_subject_log[ip] = {}
+    if today not in device_subject_log[ip]:
+        device_subject_log[ip][today] = set()
+    if subject in device_subject_log[ip][today]:
+        flash("⚠️ This device has already marked attendance for this subject today.")
+        return redirect(url_for('index'))
+
+    # Save attendance
     save_attendance(roll, ip, subject)
+    device_subject_log[ip][today].add(subject)
+
     flash(f"✅ Attendance marked successfully for {subject.upper()}!")
     return redirect(url_for('index'))
 
